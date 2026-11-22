@@ -61,6 +61,9 @@ class TerminalDisplay:
             return "\r\x1b[2K"
         return "\r" + " " * self.width + "\r"
 
+    def ready(self):
+        pass
+
     def update(self, text):
         if not self.interactive:
             return

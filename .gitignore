@@ -6,6 +6,9 @@
 
 # Private transcripts and generated media/subtitles.
 /transcripts/
+
+# Per-machine floating caption window layout (--overlay).
+/overlay.json
 *.wav
 *.mp3
 *.mp4

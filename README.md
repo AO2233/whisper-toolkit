@@ -81,6 +81,7 @@ sudo apt install cuda-toolkit-13-4   # 需先添加 NVIDIA CUDA apt 源；仅 Wh
 .\sensevoice.cmd D:\audio --format srt,txt --outdir D:\out
 .\funasr.cmd recording.mp3
 .\realtime-system.cmd --lang ja
+.\realtime-system.cmd --fast --lang ja --overlay
 .\realtime.cmd --list-devices
 .\realtime.cmd --device 13
 .\realtime.cmd --silence 0.8
@@ -89,9 +90,11 @@ sudo apt install cuda-toolkit-13-4   # 需先添加 NVIDIA CUDA apt 源；仅 Wh
 
 Whisper 参数：`-Lang`、`-Format`（txt/srt/vtt/lrc/csv/json/words）、`-Prompt`、`-BeamSize`、`-OutDir`、`-NoVad`、`-Translate`、`-Cpu`。
 
-SenseVoice/Fun-ASR 参数：`--lang`、`--format`、`--outdir`、`--cpu`、`--int8`、`--batch`。实时入口另支持 `--device`、`--list-devices`、`--silence`、`--outdir`、`--fast`；`realtime-system.cmd --device airpods` 按扬声器名称选择设备。
+SenseVoice/Fun-ASR 参数：`--lang`、`--format`、`--outdir`、`--cpu`、`--int8`、`--batch`。实时入口另支持 `--device`、`--list-devices`、`--silence`、`--outdir`、`--fast`、`--overlay`；`realtime-system.cmd --device airpods` 按扬声器名称选择设备。
 
 实时识别约每 0.2 秒更新一次当前句子；停顿后由 VAD 切句并定稿。过长的临时识别只显示末尾一行，定稿和记录保留完整句子。Nano 只修正中/日/英/粤，差异过大时保留 SenseVoice 结果；`--fast` 或 `--cpu` 关闭实时 Nano 修正。
+
+`--overlay` 额外打开悬浮字幕窗（类似 Chrome / Windows 实时字幕），终端输出和记录文件照常：屏幕底部置顶、半透明、无边框；拖动移动，拖右下角 ◢ 调整大小，滚轮翻看历史（翻上去时不会被新内容拉回底部），Ctrl+滚轮调字号，右键菜单可调透明度、取消置顶、回到最新或退出。关闭窗口即结束识别。Linux 需要 `python3-tk`。
 
 ## 权重下载与校验
 

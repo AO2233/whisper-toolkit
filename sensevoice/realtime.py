@@ -5,6 +5,7 @@ and finalized. Finalized lines are also appended to transcripts/realtime-*.txt.
 
 Usage:
   realtime.cmd [--system] [--lang auto|zh|en|ja|ko|yue] [--device N|name] [--list-devices] [--cpu]
+               [--overlay]   (floating caption window, see overlay_display.py)
 """
 import argparse
 import contextlib
@@ -93,28 +94,50 @@ def main():
     ap.add_argument("--fast", action="store_true", help="finalize with SenseVoice only (no Fun-ASR-Nano)")
     ap.add_argument("--silence", type=float, default=0.5, help="pause (s) that ends a sentence")
     ap.add_argument("--outdir", default=str(ROOT / "transcripts"))
+    ap.add_argument("--overlay", action="store_true", help="also show captions in a floating window")
+    ap.add_argument("--font-size", type=int, default=None,
+                    help="overlay font size in points (default: last used, else 14)")
     args = ap.parse_args()
 
+    if args.list_devices:
+        list_devices()
+        return
+
+    stop = threading.Event()
+    if args.overlay:
+        from overlay_display import OverlayDisplay, run_overlay
+        display = OverlayDisplay(echo=TerminalDisplay())
+        run_overlay(display, stop, lambda: run(args, display, stop), lang=args.lang,
+                    settings_path=ROOT / "overlay.json", font_size=args.font_size)
+    else:
+        run(args, TerminalDisplay(), stop)
+
+
+def list_devices():
     import sounddevice as sd
     import soundcard as sc
 
-    if args.list_devices:
-        print("Microphones (probed; 'unavailable' = nothing connected behind that port):")
-        for i, d in enumerate(sd.query_devices()):
-            if d["max_input_channels"] > 0:
-                try:
-                    with sd.InputStream(device=i, channels=1, dtype="float32",
-                                        samplerate=d["default_samplerate"], callback=lambda *a: None):
-                        pass
-                    state = "ok"
-                except Exception:
-                    state = "unavailable"
-                name = " ".join(d["name"].split())
-                print(f"  {i:3}  {state:11}  {name}  [{sd.query_hostapis(d['hostapi'])['name']}]")
-        print("Speakers (--system --device <name>):")
-        for s in sc.all_speakers():
-            print(f"       {s.name}")
-        return
+    print("Microphones (probed; 'unavailable' = nothing connected behind that port):")
+    for i, d in enumerate(sd.query_devices()):
+        if d["max_input_channels"] > 0:
+            try:
+                with sd.InputStream(device=i, channels=1, dtype="float32",
+                                    samplerate=d["default_samplerate"], callback=lambda *a: None):
+                    pass
+                state = "ok"
+            except Exception:
+                state = "unavailable"
+            name = " ".join(d["name"].split())
+            print(f"  {i:3}  {state:11}  {name}  [{sd.query_hostapis(d['hostapi'])['name']}]")
+    print("Speakers (--system --device <name>):")
+    for s in sc.all_speakers():
+        print(f"       {s.name}")
+
+
+def run(args, display, stop):
+    """Recognition loop; returns when `stop` is set or on Ctrl+C."""
+    import sounddevice as sd
+    import soundcard as sc
 
     if args.system:
         speaker = sc.default_speaker()
@@ -166,7 +189,6 @@ def main():
     out_file = out_dir / f"realtime-{datetime.now():%Y%m%d-%H%M%S}.txt"
 
     agc = AutoGain()
-    display = TerminalDisplay()
     preroll = int(0.5 * SR)   # audio kept before speech onset; VAD fires after the first syllable
     buffer = np.zeros(0, dtype=np.float32)
     # history: everything fed to the VAD, hist[0] is absolute sample hist_base. VAD segments carry
@@ -190,8 +212,9 @@ def main():
             sys.exit(f"Cannot open {source}: {e}\n"
                      "Nothing is connected behind this device. Run with --list-devices and pick one marked 'ok'.")
         fout = stack.enter_context(open(out_file, "a", encoding="utf-8"))
+        display.ready()
         try:
-            while True:
+            while not stop.is_set():
                 samples = read()
                 if samples is None:
                     continue
@@ -248,10 +271,10 @@ def main():
                     started = False
                     started_time = None
         except KeyboardInterrupt:
-            display.close()
-            print(f"Saved: {out_file}")
+            pass
         finally:
             display.close()
+    print(f"Saved: {out_file}")
 
 
 if __name__ == "__main__":
