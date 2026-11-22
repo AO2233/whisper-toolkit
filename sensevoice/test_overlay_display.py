@@ -1,13 +1,16 @@
 import json
+import os
 import tempfile
 import threading
+import time
 import tkinter as tk
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
 import overlay_display
-from overlay_display import CaptionWindow, OverlayDisplay, font_family, initial_geometry, saved_geometry
+from overlay_display import (CaptionWindow, OverlayDisplay, font_family, initial_geometry, saved_geometry,
+                             watch_hotkey)
 
 
 class HelperTests(unittest.TestCase):
@@ -39,6 +42,28 @@ class HelperTests(unittest.TestCase):
         echo.finalize.assert_called_once_with("完成。", when=None, gap=1.0)
         messages = [display.queue.get_nowait() for _ in range(3)]
         self.assertEqual(messages, [("live", "途中"), ("final", "完成。"), ("close", "")])
+
+
+def _walk(widget):
+    for child in widget.winfo_children():
+        yield child
+        yield from _walk(child)
+
+
+@unittest.skipUnless(os.name == "nt", "global hotkey is Windows-only")
+class HotkeyTests(unittest.TestCase):
+    def test_hotkey_is_registered_and_released(self):
+        first = watch_hotkey(lambda: None)
+        if first is None:
+            self.skipTest("Ctrl+Shift+H is taken by another program")
+        try:
+            self.assertIsNone(watch_hotkey(lambda: None))   # already held by `first`
+        finally:
+            first()
+        time.sleep(0.2)
+        again = watch_hotkey(lambda: None)
+        self.assertIsNotNone(again)
+        again()
 
 
 class WindowTests(unittest.TestCase):
@@ -109,6 +134,32 @@ class WindowTests(unittest.TestCase):
             self.root = tk.Tk()
             w = CaptionWindow(self.root, OverlayDisplay(), self.stop, settings_path=path)
             self.assertEqual(w.font.cget("size"), overlay_display.FONT_SIZE)
+
+    def test_toggle_hides_and_shows(self):
+        self.root.update()
+        self.window.handle("toggle", "")
+        self.assertEqual(self.root.state(), "withdrawn")
+        self.window.handle("final", "隠れていても記録される。")
+        self.window.handle("toggle", "")
+        self.assertNotEqual(self.root.state(), "withdrawn")
+        self.assertEqual(self.window.content(), "隠れていても記録される。")
+
+    def test_popup_menu_opens_steps_and_closes(self):
+        w = self.window
+        self.root.update()
+        size = w.font.cget("size")
+        w.menu.show(100, 100)
+        self.root.update()
+        labels = [c for c in _walk(w.menu.top) if c.winfo_class() == "Label"]
+        texts = [c.cget("text") for c in labels]
+        for expected in ("字号", "透明度", "置顶", "回到最新", "重置布局", "隐藏", "退出"):
+            self.assertIn(expected, texts)
+        plus = next(c for c in labels if c.cget("text") == "+")
+        plus.event_generate("<ButtonRelease-1>")
+        self.assertEqual(w.font.cget("size"), size + 1)
+        self.assertIn(str(size + 1), [c.cget("text") for c in labels])   # value refreshed in place
+        w.handle("toggle", "")   # hiding the bar closes the menu
+        self.assertIsNone(w.menu.top)
 
     def test_close_message_stops(self):
         self.window.handle("close", "")
