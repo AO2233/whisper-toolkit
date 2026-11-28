@@ -48,29 +48,65 @@ def open_mic(sd, device):
     return stream, rate, read
 
 
-def open_loopback(sc, speaker):
+def open_loopback(sc, speaker=None, poll=1.0, retry=1.0, log=None):
     """WASAPI loopback of a speaker: what the PC plays, independent of volume/mute.
     Recorded on its own thread (as the official example does for the mic): if decoding/display
-    ever stalls the main loop, the WASAPI buffer would overflow and audio would be lost."""
+    ever stalls the main loop, the WASAPI buffer would overflow and audio would be lost.
+
+    speaker=None follows the system default output: it is re-checked every `poll` seconds and
+    the recorder reopens on the new device (e.g. Windows switched to a monitor's HDMI audio).
+    If the device disappears mid-run, recording retries every `retry` seconds."""
     rate, block = 48000, 4800
     q = queue.Queue()
     stop = threading.Event()
+    opened = threading.Event()
+    first_error = []
+    log = log or (lambda msg: print(msg, file=sys.stderr, flush=True))
+
+    def source_of(spk):
+        if os.name == "nt":
+            return str(spk.name)
+        return f"{spk.id}.monitor"   # PulseAudio/PipeWire monitor source of the sink
+
+    def record(spk):
+        """Record from spk until stop, or until the default output changes (follow mode)."""
+        with sc.get_microphone(id=source_of(spk), include_loopback=True).recorder(
+                samplerate=rate, channels=1, blocksize=block) as rec:
+            opened.set()
+            checked = time.monotonic()
+            while not stop.is_set():
+                q.put(rec.record(numframes=block)[:, 0])
+                if speaker is None and time.monotonic() - checked >= poll:
+                    checked = time.monotonic()
+                    if sc.default_speaker().id != spk.id:
+                        return
 
     def run():
         if os.name == "nt":
             ctypes.windll.ole32.CoInitializeEx(None, 0)   # COM is per-thread; WASAPI needs it
-            source = str(speaker.name)
-        else:
-            source = f"{speaker.id}.monitor"   # PulseAudio/PipeWire monitor source of the sink
-        with sc.get_microphone(id=source, include_loopback=True).recorder(
-                samplerate=rate, channels=1, blocksize=block) as rec:
-            while not stop.is_set():
-                q.put(rec.record(numframes=block)[:, 0])
+        current = None
+        while not stop.is_set():
+            try:
+                spk = speaker or sc.default_speaker()
+                if current is not None and spk.id != current.id:
+                    log(f"[audio] now capturing: {spk.name}")
+                current = spk
+                record(spk)
+            except Exception as e:
+                if not opened.is_set():
+                    first_error.append(e)
+                    opened.set()
+                    return
+                log(f"[audio] {current.name if current else 'output device'} lost ({e}); retrying...")
+                stop.wait(retry)
 
     @contextlib.contextmanager
     def capture():
         t = threading.Thread(target=run, daemon=True)
         t.start()
+        opened.wait()
+        if first_error:
+            raise first_error[0]
         try:
             yield
         finally:
@@ -140,13 +176,14 @@ def run(args, display, stop):
     import soundcard as sc
 
     if args.system:
-        speaker = sc.default_speaker()
+        speaker = None   # follow the system default output
         if args.device:
             speaker = next((s for s in sc.all_speakers() if args.device.lower() in s.name.lower()), None)
             if speaker is None:
                 sys.exit(f"No speaker matching '{args.device}' (see --list-devices)")
         capture, rate, read = open_loopback(sc, speaker)
-        source = f"system audio: {speaker.name}"
+        source = (f"system audio: {speaker.name}" if speaker
+                  else f"system audio (default, follows changes): {sc.default_speaker().name}")
     else:
         device = args.device
         if device is None:

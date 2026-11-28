@@ -69,7 +69,7 @@ sudo apt install cuda-toolkit-13-4   # 需先添加 NVIDIA CUDA apt 源；仅 Wh
 | 中/日/英/粤语逐句修正 | `funasr.cmd` | SenseVoice + Fun-ASR-Nano |
 | 中/英/日/韩/粤快速转写 | `sensevoice.cmd` | SenseVoiceSmall |
 | 麦克风实时转写 | `realtime.cmd` | SenseVoice + 可选 Nano |
-| 电脑播放声音实时转写 | `realtime-system.cmd` | WASAPI loopback + 同上 |
+| 电脑播放声音实时转写 | `realtime-system.cmd` | WASAPI loopback（自动跟随系统默认输出设备）+ 同上 |
 
 ```powershell
 .\whisper.cmd meeting.m4a
@@ -82,6 +82,7 @@ sudo apt install cuda-toolkit-13-4   # 需先添加 NVIDIA CUDA apt 源；仅 Wh
 .\funasr.cmd recording.mp3
 .\realtime-system.cmd --lang ja
 .\realtime-system.cmd --fast --lang ja --overlay
+.\realtime-system.cmd --device Realtek   # 固定某个输出设备，不跟随默认
 .\realtime.cmd --list-devices
 .\realtime.cmd --device 13
 .\realtime.cmd --silence 0.8
