@@ -1,3 +1,4 @@
+import gc
 import json
 import os
 import tempfile
@@ -80,6 +81,9 @@ class WindowTests(unittest.TestCase):
             self.root.destroy()
         except tk.TclError:   # already destroyed by the window itself
             pass
+        # Free Tk objects here on the main thread: Tk 8.6 aborts if a later test's worker thread collects them
+        self.window = self.root = None
+        gc.collect()
 
     def test_live_text_is_replaced_and_finals_kept(self):
         w = self.window

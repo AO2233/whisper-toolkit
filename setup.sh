@@ -21,11 +21,24 @@ requirements="$here/requirements.txt"
 # sounddevice needs the system PortAudio library on Linux
 python3 -c 'import ctypes.util, sys; sys.exit(not ctypes.util.find_library("portaudio"))' \
   || echo "Warning: PortAudio not found, real-time mic capture needs it (sudo apt install libportaudio2)."
+# The --overlay window needs a Tk built with Xft: without it (uv's standalone Python) Tk only has
+# X core bitmap fonts, so text is jagged and CJK glyphs are missing. Prefer the distro's python3.
+has_xft() { "$1" -c 'import _tkinter; print(_tkinter.__file__)' 2>/dev/null | xargs -r ldd 2>/dev/null | grep -q libXft; }
+base=""
+for p in /usr/bin/python3 "$(command -v python3)"; do
+  [ -n "$p" ] && has_xft "$p" && { base="$p"; break; }
+done
+if [ -z "$base" ]; then
+  echo "Warning: no python3 with an Xft-enabled tkinter, --overlay fonts will look broken (sudo apt install python3-tk)."
+elif [ -x "$python" ] && ! has_xft "$python"; then
+  echo "Recreating $venv on $base so the --overlay window renders fonts properly."
+  rm -rf "$venv"
+fi
 if command -v uv >/dev/null; then
-  [ -x "$python" ] || uv venv --python 3.14 "$venv"
+  [ -x "$python" ] || uv venv --python "${base:-3.14}" "$venv"
   uv pip install --python "$python" -r "$requirements"
 else
-  [ -x "$python" ] || python3 -m venv "$venv"
+  [ -x "$python" ] || "${base:-python3}" -m venv "$venv"
   "$python" -m pip install -r "$requirements"
 fi
 if [ $skip = 0 ]; then

@@ -49,7 +49,7 @@ Whisper 的三个文件转写入口还需要 Visual Studio C++ Build Tools、CMa
 ```bash
 sudo apt install ffmpeg cmake ninja-build libportaudio2 pipewire-pulse
 sudo apt install cuda-toolkit-13-4   # 需先添加 NVIDIA CUDA apt 源；仅 Whisper GPU 编译需要
-./setup.sh                           # 有 uv 时自动准备 Python 3.14；--cpu、--models sensevoice,nano
+./setup.sh                           # 优先用系统 python3（悬浮窗字体需要它的 Tk）；--cpu、--models sensevoice,nano
 ./build.sh                           # CUDA，默认 sm_120；CPU：./build.sh cpu
 ./whisper.sh meeting.m4a -Lang zh
 ./realtime-system.sh                 # 录制 PulseAudio/PipeWire 输出设备的 monitor
@@ -95,7 +95,7 @@ SenseVoice/Fun-ASR 参数：`--lang`、`--format`、`--outdir`、`--cpu`、`--in
 
 实时识别约每 0.2 秒更新一次当前句子；停顿后由 VAD 切句并定稿。过长的临时识别只显示末尾一行，定稿和记录保留完整句子。Nano 只修正中/日/英/粤，差异过大时保留 SenseVoice 结果；`--fast` 或 `--cpu` 关闭实时 Nano 修正。
 
-`--overlay` 额外打开悬浮字幕窗（类似 Chrome / Windows 实时字幕），终端输出和记录文件照常：屏幕底部置顶、半透明、无边框；拖动移动，拖右下角 ◢ 调整大小，滚轮翻看历史（翻上去时不会被新内容拉回底部），Ctrl+滚轮或 `--font-size 12` 调字号，右键菜单可调透明度、取消置顶、回到最新、重置布局或退出。大小、位置、字号、透明度在关闭时保存到 `overlay.json`，下次启动沿用。隐藏/显示：任意程序中按 Ctrl+Shift+H（Windows 全局快捷键），或在运行的终端里按 `h`，或右键菜单「隐藏」；隐藏期间识别和记录照常进行。关闭窗口即结束识别。Linux 需要 `python3-tk`。
+`--overlay` 额外打开悬浮字幕窗（类似 Chrome / Windows 实时字幕），终端输出和记录文件照常：屏幕底部置顶、半透明、无边框；拖动移动，拖右下角 ◢ 调整大小，滚轮翻看历史（翻上去时不会被新内容拉回底部），Ctrl+滚轮或 `--font-size 12` 调字号，右键菜单可调透明度、取消置顶、回到最新、重置布局或退出。大小、位置、字号、透明度在关闭时保存到 `overlay.json`，下次启动沿用。隐藏/显示：任意程序中按 Ctrl+Shift+H（Windows 全局快捷键），或在运行的终端里按 `h`，或右键菜单「隐藏」；隐藏期间识别和记录照常进行。关闭窗口即结束识别。Linux 需要 `python3-tk`，悬浮窗经 XWayland 显示；`setup.sh` 用系统 `/usr/bin/python3` 建环境，因为 uv 自带 Python 的 Tk 不支持 Xft，字体会变成点阵、缺中日文字形。
 
 ## 权重下载与校验
 

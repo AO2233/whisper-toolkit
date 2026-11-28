@@ -464,6 +464,14 @@ def _clamp(value, low, high, default):
         return default
 
 
+def _tk_font_system(root):
+    """'xft' (anti-aliased fontconfig fonts) or 'x11' (core bitmap fonts) on X11; None elsewhere."""
+    try:
+        return str(root.tk.call("::tk::pkgconfig", "get", "fontsystem"))
+    except Exception:
+        return None
+
+
 def run_overlay(display, stop, target, lang="auto", settings_path=None, font_size=None):
     """Run `target` (the recognition loop) on a worker thread while Tk owns the main thread.
     Closing the window sets `stop`; an exception from the worker is re-raised here."""
@@ -479,6 +487,9 @@ def run_overlay(display, stop, target, lang="auto", settings_path=None, font_siz
         root = tk.Tk(className="caption")
     except tk.TclError as e:
         sys.exit(f"Cannot open the overlay window ({e}). Run without --overlay.")
+    if sys.platform.startswith("linux") and _tk_font_system(root) == "x11":
+        print("警告：当前 Python 的 Tk 不支持 Xft，悬浮窗只能用点阵字体（发虚、缺中日文字形）。"
+              "重新运行 ./setup.sh 会改用系统 python3 重建环境。", file=sys.stderr)
     CaptionWindow(root, display, stop, lang=lang, settings_path=settings_path, font_size=font_size)
 
     errors = []
