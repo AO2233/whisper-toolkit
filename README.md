@@ -82,6 +82,8 @@ sudo apt install cuda-toolkit-13-4   # 需先添加 NVIDIA CUDA apt 源；仅 Wh
 .\funasr.cmd recording.mp3
 .\realtime-system.cmd --lang ja
 .\realtime-system.cmd --fast --lang ja --overlay
+.\realtime-system.cmd --lang ja --overlay --translate      # 双语字幕，译成中文
+.\realtime-system.cmd --overlay --translate en             # 译成英文；ja 为日文
 .\realtime-system.cmd --device Realtek   # 固定某个输出设备，不跟随默认
 .\realtime.cmd --list-devices
 .\realtime.cmd --device 13
@@ -91,11 +93,17 @@ sudo apt install cuda-toolkit-13-4   # 需先添加 NVIDIA CUDA apt 源；仅 Wh
 
 Whisper 参数：`-Lang`、`-Format`（txt/srt/vtt/lrc/csv/json/words）、`-Prompt`、`-BeamSize`、`-OutDir`、`-NoVad`、`-Translate`、`-Cpu`。
 
-SenseVoice/Fun-ASR 参数：`--lang`、`--format`、`--outdir`、`--cpu`、`--int8`、`--batch`。实时入口另支持 `--device`、`--list-devices`、`--silence`、`--outdir`、`--fast`、`--overlay`；`realtime-system.cmd --device airpods` 按扬声器名称选择设备。
+SenseVoice/Fun-ASR 参数：`--lang`、`--format`、`--outdir`、`--cpu`、`--int8`、`--batch`。实时入口另支持 `--device`、`--list-devices`、`--silence`、`--outdir`、`--fast`、`--overlay`、`--translate`；`realtime-system.cmd --device airpods` 按扬声器名称选择设备。
 
 实时识别约每 0.2 秒更新一次当前句子；停顿后由 VAD 切句并定稿。过长的临时识别只显示末尾一行，定稿和记录保留完整句子。Nano 只修正中/日/英/粤，差异过大时保留 SenseVoice 结果；`--fast` 或 `--cpu` 关闭实时 Nano 修正。
 
 `--overlay` 额外打开悬浮字幕窗（类似 Chrome / Windows 实时字幕），终端输出和记录文件照常：屏幕底部置顶、半透明、无边框；拖动移动，拖右下角 ◢ 调整大小，滚轮翻看历史（翻上去时不会被新内容拉回底部），Ctrl+滚轮或 `--font-size 12` 调字号，右键菜单可调透明度、取消置顶、回到最新、重置布局或退出。大小、位置、字号、透明度在关闭时保存到 `overlay.json`，下次启动沿用。隐藏/显示：任意程序中按 Ctrl+Shift+H（Windows 全局快捷键），或在运行的终端里按 `h`，或右键菜单「隐藏」；隐藏期间识别和记录照常进行。关闭窗口即结束识别。Linux 需要 `python3-tk`，悬浮窗经 XWayland 显示；`setup.sh` 用系统 `/usr/bin/python3` 建环境，因为 uv 自带 Python 的 Tk 不支持 Xft，字体会变成点阵、缺中日文字形。
+
+`--translate [zh|en|ja]` 给实时转写加翻译（默认译成中文），终端、悬浮窗和记录文件都显示原文加译文。每句说完后由本地的 Hy-MT3-7B 翻译，原文和译文一起上屏；已经是目标语言的句子不翻译。悬浮窗此时改为双栏：左边原文、右边译文，每句一行对齐；正在说的话固定在最下面一行，识别过程中上面的字幕不会移动。双栏的大小、位置、字号单独保存在 `overlay-translate.json`。不加此参数时界面和行为不变。首次使用先下载模型和 llama.cpp（约 4.8 GiB，显存约需 5.5 GB；显存不够时加 `--fast` 关闭 Nano）：
+
+```powershell
+python scripts/download_models.py --only translate
+```
 
 ## 权重下载与校验
 
@@ -111,7 +119,7 @@ python scripts/download_models.py --check           # 仅校验，不下载
 
 下载器只保留运行必需的权重、词表、分词器与模型许可证，不解包测试音频。校验失败不会覆盖原文件。
 
-上游来源：[SenseVoice 模型](https://k2-fsa.github.io/sherpa/onnx/sense-voice/pretrained.html)、[Fun-ASR-Nano 模型](https://k2-fsa.github.io/sherpa/onnx/funasr-nano/pretrained.html)、[Sherpa VAD](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models)、[Whisper 权重](https://huggingface.co/ggerganov/whisper.cpp)、[Whisper VAD](https://huggingface.co/ggml-org/whisper-vad)。各模型和第三方项目的许可证以各自上游为准。
+上游来源：[SenseVoice 模型](https://k2-fsa.github.io/sherpa/onnx/sense-voice/pretrained.html)、[Fun-ASR-Nano 模型](https://k2-fsa.github.io/sherpa/onnx/funasr-nano/pretrained.html)、[Sherpa VAD](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models)、[Whisper 权重](https://huggingface.co/ggerganov/whisper.cpp)、[Whisper VAD](https://huggingface.co/ggml-org/whisper-vad)、[Hy-MT3 翻译模型](https://huggingface.co/tencent/Hy-MT3-7B-GGUF)、[llama.cpp](https://github.com/ggml-org/llama.cpp)。各模型和第三方项目的许可证以各自上游为准。
 
 ## 维护与验证
 

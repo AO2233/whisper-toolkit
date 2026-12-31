@@ -85,5 +85,32 @@
         "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
       }
     }
+  },
+  "translate": {
+    "optional": true,
+    "directory": "Hy-MT3-7B",
+    "urls": {
+      "Hy-MT3-7B-Q4_K_M.gguf": "https://huggingface.co/tencent/Hy-MT3-7B-GGUF/resolve/main/Hy-MT3-7B-Q4_K_M.gguf"
+    },
+    "files": {
+      "Hy-MT3-7B-Q4_K_M.gguf": {
+        "size": 5145531232,
+        "sha256": "e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9"
+      }
+    },
+    "runtime": {
+      "win32": {
+        "directory": "llama.cpp-win",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13846/llama-b13846-bin-win-vulkan-x64.zip",
+        "size": 31256045,
+        "sha256": "4eb6186118ae1265d798359c04f49997b55a188dea3e42ee3aec9a974f6a4fb5"
+      },
+      "linux": {
+        "directory": "llama.cpp-linux",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13846/llama-b13846-bin-ubuntu-vulkan-x64.tar.gz",
+        "size": 33129501,
+        "sha256": "2164cf44ae5bc51fe3ceba4e4d15b1e1c2984f0172ec1b4e18dcde8af9f723c0"
+      }
+    }
   }
 }

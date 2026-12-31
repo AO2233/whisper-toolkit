@@ -82,7 +82,7 @@ class TerminalDisplay:
         self.stream.flush()
         self.current, self.width = preview, width
 
-    def finalize(self, text, when=None, gap=0.0):
+    def finalize(self, text, when=None, gap=0.0, translation=None):
         output = self._erase()
         if text:
             if self.has_final_text and gap >= 3.0:
@@ -90,6 +90,8 @@ class TerminalDisplay:
             timestamp = (when if when is not None else datetime.now()).strftime("%H:%M:%S")
             prefix = f"\x1b[90m{timestamp}\x1b[0m" if self.ansi else timestamp
             output += f"{prefix}  {text}\n"
+            if translation:   # below the original, in gray: secondary to it
+                output += " " * 10 + (f"{PREVIEW}{translation}\x1b[0m" if self.ansi else translation) + "\n"
             self.has_final_text = True
         if output:
             self.stream.write(output)

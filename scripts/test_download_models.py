@@ -8,6 +8,7 @@ import tarfile
 import unittest
 from unittest.mock import patch
 import uuid
+import zipfile
 
 import download_models as models
 
@@ -87,6 +88,36 @@ class ModelDownloadTests(unittest.TestCase):
             with patch("download_models.MANIFEST", manifest):
                 self.assertEqual(models.main(["--only", "vad", "--model-dir", str(root / "models")]), 0)
                 self.assertTrue(models.valid(root / "models/model.onnx", spec(source.read_bytes())))
+
+    def test_runtime_is_unpacked_once_and_flattened(self):
+        with temporary_directory() as temp:
+            root = Path(temp)
+            package, flat = root / "tool.tar.gz", root / "tool.zip"
+            with tarfile.open(package, "w:gz") as tar:
+                member = tarfile.TarInfo("tool-1.0/server")
+                member.size = 4
+                tar.addfile(member, io.BytesIO(b"prog"))
+            with zipfile.ZipFile(flat, "w") as archive:
+                archive.writestr("server", b"prog")
+                archive.writestr("lib.dll", b"lib")
+            for source in (package, flat):
+                runtime = {"url": source.as_uri(), **spec(source.read_bytes())}
+                target = root / "models" / "tool"
+                self.assertFalse(models.runtime_ready(target, runtime))
+                models.install_runtime(target, runtime)
+                self.assertTrue(models.runtime_ready(target, runtime))
+                self.assertEqual((target / "server").read_bytes(), b"prog")
+                self.assertEqual([p.name for p in target.parent.iterdir()], ["tool"])
+
+    def test_optional_group_is_only_selected_explicitly(self):
+        with temporary_directory() as temp, patch("download_models.download") as download:
+            manifest = Path(temp) / "manifest.json"
+            manifest.write_text(json.dumps({"translate": {"optional": True, "directory": "",
+                                                          "files": {"m.gguf": spec(b"weight")}}}))
+            with patch("download_models.MANIFEST", manifest):
+                self.assertEqual(models.main(["--check", "--model-dir", temp]), 0)
+                self.assertEqual(models.main(["--check", "--only", "translate", "--model-dir", temp]), 1)
+            download.assert_not_called()
 
 
 if __name__ == "__main__":

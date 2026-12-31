@@ -26,6 +26,7 @@ TOGGLE_KEYS = ("h", "H")
 BG = "#1c1c1c"
 FINAL_FG = "#ffffff"
 LIVE_FG = "#a8a8a8"
+TRANSLATION_FG, LIVE_DIM = "#a9b4c0", "#7d7d7d"   # --translate: secondary to the white original
 MENU_BG, MENU_HOVER, MENU_BORDER = "#262626", "#3a3a3a", "#404040"
 MENU_FG, MENU_DIM = "#e8e8e8", "#8c8c8c"
 FONTS = {
@@ -98,10 +99,10 @@ class OverlayDisplay:
             self.echo.update(text)
         self.queue.put(("live", text))
 
-    def finalize(self, text, when=None, gap=0.0):
+    def finalize(self, text, when=None, gap=0.0, translation=None):
         if self.echo:
-            self.echo.finalize(text, when=when, gap=gap)
-        self.queue.put(("final", text))
+            self.echo.finalize(text, when=when, gap=gap, translation=translation)
+        self.queue.put(("pair", (text, translation)) if translation else ("final", text))
 
     def close(self):
         if self.echo:
@@ -138,7 +139,7 @@ class CaptionWindow:
         self.text.tag_configure("live", foreground=LIVE_FG)
         self.text.mark_set("live", "end-1c")
         self.text.mark_gravity("live", "left")
-        self.text.pack(fill="both", expand=True)
+        self._pack()
         self._set_live("正在加载模型…")
 
         grip = tk.Label(root, text="◢", bg=BG, fg="#666666", cursor="bottom_right_corner", bd=0)
@@ -156,7 +157,7 @@ class CaptionWindow:
             self.text.bind(seq, lambda e, s=step: self._zoom(s if s else (1 if e.delta > 0 else -1)))
 
         self.menu = PopupMenu(self, font_family("zh", set(tkfont.families(root))))
-        for widget in (self.text, grip):
+        for widget in (self.text, grip, *self._extra_widgets()):
             widget.bind("<Button-3>", self._popup)
             widget.bind("<Button-2>" if sys.platform == "darwin" else "<Control-Button-1>", self._popup)
 
@@ -166,6 +167,12 @@ class CaptionWindow:
         root.minsize(MIN_W, MIN_H)
         self._poll()
 
+    def _pack(self):
+        self.text.pack(fill="both", expand=True)
+
+    def _extra_widgets(self):
+        return ()
+
     def _default_geometry(self):
         w, h, x, y = initial_geometry(self.root.winfo_screenwidth(), self.root.winfo_screenheight(),
                                       self.font.metrics("linespace") + 4)
@@ -174,6 +181,9 @@ class CaptionWindow:
     def reset(self):
         self.font.configure(size=FONT_SIZE)
         self.root.geometry(self._default_geometry())
+        self.to_end()
+
+    def to_end(self):
         self.text.see("end")
 
     def settings(self):
@@ -260,7 +270,7 @@ class CaptionWindow:
 
     def _zoom(self, step):
         self.font.configure(size=min(MAX_FONT, max(MIN_FONT, self.font.cget("size") + step)))
-        self.text.see("end")
+        self.to_end()
         return "break"
 
     def _fade(self, step):
@@ -274,6 +284,157 @@ class CaptionWindow:
     def _popup(self, event):
         self.menu.show(event.x_root, event.y_root)
         return "break"
+
+
+class BilingualWindow(CaptionWindow):
+    """--translate: two columns, the original on the left (white) and its translation beside it
+    (smaller and softer), one row per sentence. The sentence being spoken has its own fixed line at the bottom
+    and never touches the rows, so they only move when a finished sentence is added."""
+
+    PAD, GAP = 20, 36
+
+    def __init__(self, *args, original_lang="auto", **kwargs):
+        self.original_lang = original_lang
+        self.rows = []   # [original item, translation item, top, bottom]
+        self.follow = True   # stay at the newest row; off while scrolled up
+        super().__init__(*args, **kwargs)
+
+    def _pack(self):
+        import tkinter.font as tkfont
+
+        family = font_family(self.original_lang, set(tkfont.families(self.root)))
+        self.original_font = tkfont.Font(self.root, family=family)
+        self.translation_font = tkfont.Font(self.root, family=self.font.cget("family"))
+        self._sync_fonts()
+        self.strip = self.tk.Label(self.root, bg=BG, fg=LIVE_DIM, font=self.original_font, bd=0, padx=0,
+                                   pady=8, anchor="w", cursor="fleur")
+        self.strip.pack(side="bottom", fill="x", padx=(self.PAD, self.PAD + 12))
+        self.strip.bind("<ButtonPress-1>", self._start)
+        self.strip.bind("<B1-Motion>", self._move)
+        self.strip.bind("<Configure>", lambda e: self._align())
+
+        self.text.destroy()   # a Text widget cannot wrap two columns side by side
+        self.text = self.tk.Canvas(self.root, bg=BG, bd=0, highlightthickness=0, cursor="fleur",
+                                   yscrollincrement=1)
+        self.text.pack(fill="both", expand=True)
+        self.covers = [self.text.create_rectangle(0, 0, 0, 0, fill=BG, outline="") for _ in range(2)]
+        self.text.bind("<Configure>", lambda e: self._layout())
+        self.text.bind("<MouseWheel>", lambda e: self._scroll(-1 if e.delta > 0 else 1))
+        self.text.bind("<Button-4>", lambda e: self._scroll(-1))
+        self.text.bind("<Button-5>", lambda e: self._scroll(1))
+
+    def _extra_widgets(self):
+        return (self.strip,)
+
+    def _default_geometry(self):   # two columns need more room than one
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        _, h, _, y = initial_geometry(sw, sh, self.font.metrics("linespace") + 4, lines=5)
+        return f"{int(sw * 0.6)}x{h}+{int(sw * 0.2)}+{y}"
+
+    # --- rows -------------------------------------------------------------------------------
+    def _columns(self):
+        width = (self.text.winfo_width() - 2 * self.PAD - self.GAP) // 2
+        return max(width, 40), (self.PAD, self.PAD + max(width, 40) + self.GAP)
+
+    def _sync_fonts(self):
+        """self.font keeps the size the user chose; it applies to the original."""
+        size = int(self.font.cget("size"))
+        self.original_font.configure(size=size)
+        self.translation_font.configure(size=max(MIN_FONT, round(size * 0.85)))
+        ascents = [f.metrics("ascent") for f in (self.original_font, self.translation_font)]
+        self.drops = [max(ascents) - ascent for ascent in ascents]   # put first lines on one baseline
+
+    def _layout(self, start=0):
+        """Place the rows from `start` on; both cells of a row share their first baseline."""
+        canvas = self.text
+        width, lefts = self._columns()
+        y = self.rows[start - 1][3] if start else self.PAD // 2
+        gap = self.original_font.metrics("linespace") // 3
+        for row in self.rows[start:]:
+            row[2] = y
+            for item, left, drop in zip(row, lefts, self.drops):
+                canvas.itemconfigure(item, width=width)
+                canvas.coords(item, left, y + drop)
+            y = row[3] = max(canvas.bbox(item)[3] for item in row[:2] if canvas.bbox(item)) + gap
+        canvas.configure(scrollregion=(0, 0, canvas.winfo_width(), max(y, canvas.winfo_height())))
+        if self.follow:
+            canvas.yview_moveto(1.0)
+        self._cover()
+
+    def _cover(self):
+        """Hide a line that is cut in half by the top edge."""
+        canvas = self.text
+        top = canvas.canvasy(0)
+        width, lefts = self._columns()
+        row = next((r for r in self.rows if r[2] < top < r[3]), None)
+        for i, font in enumerate((self.original_font, self.translation_font)):
+            bottom, left, cover = top, lefts[i], self.covers[i]
+            box = canvas.bbox(row[i]) if row else None
+            if box and box[1] < top < box[3]:   # up to the next line boundary, within this cell
+                line = font.metrics("linespace")
+                bottom = min(box[1] - (box[1] - top) // line * line, box[3])
+            canvas.coords(cover, left - 4, top, left + width + 4, bottom)
+            canvas.tag_raise(cover)
+
+    def _scroll(self, direction):
+        self.text.yview_scroll(direction * self.font.metrics("linespace"), "units")
+        self.follow = self._following()
+        self._cover()
+        return "break"
+
+    def to_end(self):
+        self.follow = True
+        self.text.yview_moveto(1.0)
+        self._cover()
+
+    def _add_final(self, text, translation=None):
+        self._set_live("")
+        if not text:
+            return
+        self.rows.append([self.text.create_text(0, 0, anchor="nw", text=text, fill=FINAL_FG,
+                                                font=self.original_font),
+                          self.text.create_text(0, 0, anchor="nw", text=translation or "", fill=TRANSLATION_FG,
+                                                font=self.translation_font), 0, 0])
+        start = len(self.rows) - 1
+        if len(self.rows) > MAX_LINES:
+            self.text.delete(*self.rows.pop(0)[:2])
+            start = 0
+        self._layout(start)
+
+    def content(self):
+        return [tuple(self.text.itemcget(item, "text") for item in row[:2]) for row in self.rows]
+
+    # --- live line --------------------------------------------------------------------------
+    def _align(self):
+        """A sentence wider than the line shows its end (right-aligned, the start is clipped)."""
+        fits = self.original_font.measure(self.strip.cget("text")) <= self.strip.winfo_width()
+        self.strip.configure(anchor="w" if fits else "e")
+
+    def _set_live(self, text):
+        self.strip.configure(text=text)
+        self._align()
+
+    def handle(self, kind, text):
+        if kind == "pair":
+            self._add_final(*text)
+        elif kind == "ready":
+            self._set_live("正在聆听…")
+        else:
+            super().handle(kind, text)
+
+    def _resized_font(self):
+        self._sync_fonts()
+        self._align()
+        self._layout()
+
+    def _zoom(self, step):
+        super()._zoom(step)
+        self._resized_font()
+        return "break"
+
+    def reset(self):
+        super().reset()
+        self._resized_font()
 
 
 class PopupMenu:
@@ -304,7 +465,7 @@ class PopupMenu:
         self._separator(body)
         self._item(body, "置顶", lambda: "✓" if w.topmost.get() else "",
                    lambda: w.set_topmost(not w.topmost.get()), keep_open=True)
-        self._item(body, "回到最新", None, lambda: w.text.see("end"))
+        self._item(body, "回到最新", None, w.to_end)
         self._item(body, "重置布局", None, w.reset)
         self._separator(body)
         self._item(body, "隐藏", lambda: HOTKEY_LABEL, w.toggle)
@@ -472,7 +633,7 @@ def _tk_font_system(root):
         return None
 
 
-def run_overlay(display, stop, target, lang="auto", settings_path=None, font_size=None):
+def run_overlay(display, stop, target, lang="auto", settings_path=None, font_size=None, translate=None):
     """Run `target` (the recognition loop) on a worker thread while Tk owns the main thread.
     Closing the window sets `stop`; an exception from the worker is re-raised here."""
     import tkinter as tk
@@ -490,7 +651,11 @@ def run_overlay(display, stop, target, lang="auto", settings_path=None, font_siz
     if sys.platform.startswith("linux") and _tk_font_system(root) == "x11":
         print("警告：当前 Python 的 Tk 不支持 Xft，悬浮窗只能用点阵字体（发虚、缺中日文字形）。"
               "重新运行 ./setup.sh 会改用系统 python3 重建环境。", file=sys.stderr)
-    CaptionWindow(root, display, stop, lang=lang, settings_path=settings_path, font_size=font_size)
+    if translate:
+        BilingualWindow(root, display, stop, lang=translate, original_lang=lang,
+                        settings_path=settings_path, font_size=font_size)
+    else:
+        CaptionWindow(root, display, stop, lang=lang, settings_path=settings_path, font_size=font_size)
 
     errors = []
 

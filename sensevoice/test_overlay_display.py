@@ -40,7 +40,7 @@ class HelperTests(unittest.TestCase):
         display.finalize("完成。", gap=1.0)
         display.close()
         echo.update.assert_called_once_with("途中")
-        echo.finalize.assert_called_once_with("完成。", when=None, gap=1.0)
+        echo.finalize.assert_called_once_with("完成。", when=None, gap=1.0, translation=None)
         messages = [display.queue.get_nowait() for _ in range(3)]
         self.assertEqual(messages, [("live", "途中"), ("final", "完成。"), ("close", "")])
 

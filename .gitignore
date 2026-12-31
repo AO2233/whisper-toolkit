@@ -9,6 +9,7 @@
 
 # Per-machine floating caption window layout (--overlay).
 /overlay.json
+/overlay-translate.json
 *.wav
 *.mp3
 *.mp4

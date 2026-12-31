@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Create sensevoice/.venv-linux, install pinned dependencies and download/verify models.
-# setup.sh [--cpu] [--models sensevoice,nano,whisper] [--skip-models]
+# setup.sh [--cpu] [--models sensevoice,nano,whisper,translate] [--skip-models]
 set -e
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cpu=0 skip=0 models=(sensevoice nano whisper)

@@ -6,6 +6,7 @@ and finalized. Finalized lines are also appended to transcripts/realtime-*.txt.
 Usage:
   realtime.cmd [--system] [--lang auto|zh|en|ja|ko|yue] [--device N|name] [--list-devices] [--cpu]
                [--overlay]   (floating caption window, see overlay_display.py)
+               [--translate [zh|en|ja]]   (show each sentence with its translation, see translate.py)
 """
 import argparse
 import contextlib
@@ -133,6 +134,8 @@ def main():
     ap.add_argument("--overlay", action="store_true", help="also show captions in a floating window")
     ap.add_argument("--font-size", type=int, default=None,
                     help="overlay font size in points (default: last used, else 14)")
+    ap.add_argument("--translate", nargs="?", const="zh", choices=["zh", "en", "ja"],
+                    help="translate every sentence (default target: zh)")
     args = ap.parse_args()
 
     if args.list_devices:
@@ -144,7 +147,8 @@ def main():
         from overlay_display import OverlayDisplay, run_overlay
         display = OverlayDisplay(echo=TerminalDisplay())
         run_overlay(display, stop, lambda: run(args, display, stop), lang=args.lang,
-                    settings_path=ROOT / "overlay.json", font_size=args.font_size)
+                    settings_path=ROOT / ("overlay-translate.json" if args.translate else "overlay.json"), font_size=args.font_size,
+                    translate=args.translate)
     else:
         run(args, TerminalDisplay(), stop)
 
@@ -202,9 +206,17 @@ def run(args, display, stop):
     import numpy as np
     import sherpa_onnx
 
+    translator = None
+    if args.translate:
+        from translate import TranslatingDisplay, Translator
+        translator = Translator(args.translate, cpu=args.cpu)   # loads while the recognizer does
+
     recognizer, _ = load_sensevoice(sherpa_onnx, provider, args.lang, int8=args.cpu)
     # live text: SenseVoice (~25 ms); finalized sentence: Fun-ASR-Nano (~0.5-2 s, more accurate)
     nano = None if args.fast or args.cpu or not NANO_DIR.exists() else load_nano(sherpa_onnx, provider)
+
+    if translator:
+        translator.wait_ready()
 
     config = sherpa_onnx.VadModelConfig()
     config.silero_vad.model = str(VAD_MODEL)
@@ -249,6 +261,13 @@ def run(args, display, stop):
             sys.exit(f"Cannot open {source}: {e}\n"
                      "Nothing is connected behind this device. Run with --list-devices and pick one marked 'ok'.")
         fout = stack.enter_context(open(out_file, "a", encoding="utf-8"))
+
+        def record(text, when, translation=None):
+            fout.write(f"[{when:%H:%M:%S}] {text}\n" + (f"{' ' * 11}{translation}\n" if translation else ""))
+            fout.flush()
+
+        if translator:
+            display = TranslatingDisplay(display, translator)
         display.ready()
         try:
             while not stop.is_set():
@@ -298,10 +317,13 @@ def run(args, display, stop):
                         text = ""
                     if text:
                         when = datetime.now()
-                        fout.write(f"[{when:%H:%M:%S}] {text}\n")
-                        fout.flush()
                         gap = 0.0 if last_speech_end is None else (seg_start - last_speech_end) / SR
-                        display.finalize(text, when=when, gap=gap)
+                        if translator:
+                            display.finalize(text, when=when, gap=gap, record=record,
+                                             lang=stream.result.lang.strip("<|>"))
+                        else:
+                            record(text, when)
+                            display.finalize(text, when=when, gap=gap)
                         last_speech_end = seg_end
                     else:
                         display.finalize("")

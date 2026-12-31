@@ -1,6 +1,6 @@
 param(
     [switch]$Cpu,
-    [ValidateSet("sensevoice", "nano", "whisper")]
+    [ValidateSet("sensevoice", "nano", "whisper", "translate")]
     [string[]]$Models = @("sensevoice", "nano", "whisper"),
     [switch]$SkipModels
 )
