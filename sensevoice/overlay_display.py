@@ -99,6 +99,10 @@ class OverlayDisplay:
             self.echo.update(text)
         self.queue.put(("live", text))
 
+    def update_translation(self, text):
+        """Translation of the sentence being spoken (--translate); not shown in the terminal."""
+        self.queue.put(("live_translation", text))
+
     def finalize(self, text, when=None, gap=0.0, translation=None):
         if self.echo:
             self.echo.finalize(text, when=when, gap=gap, translation=translation)
@@ -288,10 +292,11 @@ class CaptionWindow:
 
 class BilingualWindow(CaptionWindow):
     """--translate: two columns, the original on the left (white) and its translation beside it
-    (smaller and softer), one row per sentence. The sentence being spoken has its own fixed line at the bottom
-    and never touches the rows, so they only move when a finished sentence is added."""
+    (smaller and softer), one row per sentence. The sentence being spoken and its running
+    translation have their own area of fixed height at the bottom and never touch the rows, so the
+    rows only move when a finished sentence is added."""
 
-    PAD, GAP = 20, 36
+    PAD, GAP, LIVE_LINES = 20, 36, 2
 
     def __init__(self, *args, original_lang="auto", **kwargs):
         self.original_lang = original_lang
@@ -305,30 +310,32 @@ class BilingualWindow(CaptionWindow):
         family = font_family(self.original_lang, set(tkfont.families(self.root)))
         self.original_font = tkfont.Font(self.root, family=family)
         self.translation_font = tkfont.Font(self.root, family=self.font.cget("family"))
+        self.strip = self.tk.Frame(self.root, bg=BG, cursor="fleur")
+        self.strip.pack(side="bottom", fill="x")
+        self.live = [self.tk.Label(self.strip, bg=BG, fg=color, font=font, bd=0, padx=0, pady=0,
+                                   highlightthickness=0, justify="left", cursor="fleur")
+                     for color, font in ((LIVE_DIM, self.original_font), (LIVE_DIM, self.translation_font))]
         self._sync_fonts()
-        self.strip = self.tk.Label(self.root, bg=BG, fg=LIVE_DIM, font=self.original_font, bd=0, padx=0,
-                                   pady=8, anchor="w", cursor="fleur")
-        self.strip.pack(side="bottom", fill="x", padx=(self.PAD, self.PAD + 12))
-        self.strip.bind("<ButtonPress-1>", self._start)
-        self.strip.bind("<B1-Motion>", self._move)
-        self.strip.bind("<Configure>", lambda e: self._align())
+        for widget in (self.strip, *self.live):
+            widget.bind("<ButtonPress-1>", self._start)
+            widget.bind("<B1-Motion>", self._move)
 
         self.text.destroy()   # a Text widget cannot wrap two columns side by side
         self.text = self.tk.Canvas(self.root, bg=BG, bd=0, highlightthickness=0, cursor="fleur",
                                    yscrollincrement=1)
         self.text.pack(fill="both", expand=True)
         self.covers = [self.text.create_rectangle(0, 0, 0, 0, fill=BG, outline="") for _ in range(2)]
-        self.text.bind("<Configure>", lambda e: self._layout())
+        self.text.bind("<Configure>", lambda e: (self._layout(), self._align()))
         self.text.bind("<MouseWheel>", lambda e: self._scroll(-1 if e.delta > 0 else 1))
         self.text.bind("<Button-4>", lambda e: self._scroll(-1))
         self.text.bind("<Button-5>", lambda e: self._scroll(1))
 
     def _extra_widgets(self):
-        return (self.strip,)
+        return (self.strip, *self.live)
 
     def _default_geometry(self):   # two columns need more room than one
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        _, h, _, y = initial_geometry(sw, sh, self.font.metrics("linespace") + 4, lines=5)
+        _, h, _, y = initial_geometry(sw, sh, self.font.metrics("linespace") + 4, lines=6)
         return f"{int(sw * 0.6)}x{h}+{int(sw * 0.2)}+{y}"
 
     # --- rows -------------------------------------------------------------------------------
@@ -343,6 +350,7 @@ class BilingualWindow(CaptionWindow):
         self.translation_font.configure(size=max(MIN_FONT, round(size * 0.85)))
         ascents = [f.metrics("ascent") for f in (self.original_font, self.translation_font)]
         self.drops = [max(ascents) - ascent for ascent in ascents]   # put first lines on one baseline
+        self.strip.configure(height=self.LIVE_LINES * self.original_font.metrics("linespace") + 14)
 
     def _layout(self, start=0):
         """Place the rows from `start` on; both cells of a row share their first baseline."""
@@ -404,19 +412,29 @@ class BilingualWindow(CaptionWindow):
     def content(self):
         return [tuple(self.text.itemcget(item, "text") for item in row[:2]) for row in self.rows]
 
-    # --- live line --------------------------------------------------------------------------
+    # --- live area --------------------------------------------------------------------------
     def _align(self):
-        """A sentence wider than the line shows its end (right-aligned, the start is clipped)."""
-        fits = self.original_font.measure(self.strip.cget("text")) <= self.strip.winfo_width()
-        self.strip.configure(anchor="w" if fits else "e")
+        """Text fills the area from its top line; once it is longer, its last lines are shown."""
+        width, lefts = self._columns()
+        for label, left, drop, font in zip(self.live, lefts, self.drops,
+                                           (self.original_font, self.translation_font)):
+            height = self.LIVE_LINES * font.metrics("linespace")
+            label.configure(wraplength=width)
+            label.configure(anchor="nw" if label.winfo_reqheight() <= height else "sw")
+            label.place(x=left, y=drop + 4, width=width, height=height)
 
-    def _set_live(self, text):
-        self.strip.configure(text=text)
+    def _set_live(self, text, translation=""):
+        self.live[0].configure(text=text)
+        self.live[1].configure(text=translation)
         self._align()
 
     def handle(self, kind, text):
         if kind == "pair":
             self._add_final(*text)
+        elif kind == "live":   # keep the running translation until the next one arrives
+            self._set_live(" ".join(text.split()), self.live[1].cget("text"))
+        elif kind == "live_translation":
+            self._set_live(self.live[0].cget("text"), text)
         elif kind == "ready":
             self._set_live("正在聆听…")
         else:

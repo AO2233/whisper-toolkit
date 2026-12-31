@@ -298,7 +298,9 @@ def run(args, display, stop):
                     stream.accept_waveform(SR, cut(live_from))
                     recognizer.decode_stream(stream)
                     text = clean_text(stream.result.text)
-                    if text:
+                    if text and translator:
+                        display.update(text, lang=stream.result.lang.strip("<|>"))
+                    elif text:
                         display.update(text)
                     started_time = time.time()
 

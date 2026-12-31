@@ -1,12 +1,13 @@
 import gc
 import threading
+import time
 import tkinter as tk
 import unittest
 
 from overlay_display import BilingualWindow, OverlayDisplay
 from terminal_display import TerminalDisplay
 from test_terminal_display import WHEN, TerminalStream
-from translate import TranslatingDisplay, needs_translation, pick_device
+from translate import LIVE_INTERVAL, TranslatingDisplay, needs_translation, pick_device
 
 
 class FakeTranslator:
@@ -14,10 +15,12 @@ class FakeTranslator:
 
     def __init__(self):
         self.go = threading.Event()
+        self.requests = []
         self.closed = False
 
-    def translate(self, text):
+    def translate(self, text, context=()):
         self.go.wait(10)
+        self.requests.append((text, list(context)))
         if self.closed or text == "fail":
             raise OSError("server gone")
         return f"译:{text}"
@@ -68,6 +71,37 @@ class TranslateTests(unittest.TestCase):
         self.assertEqual(saved, [("一", "译:一"), ("fail", None), ("中文", None)])
         self.assertEqual(inner.calls[-3:], [("final", "中文", None), ("live", "次の"), ("close",)])
 
+    def test_previous_sentences_are_the_context(self):
+        translator = FakeTranslator()
+        translator.go.set()
+        display = TranslatingDisplay(RecordingDisplay(), translator)
+        for i in range(8):
+            display.finalize(str(i), lang="ja")
+        display.close()
+        self.assertEqual(translator.requests[0], ("0", []))
+        self.assertEqual(translator.requests[7], ("7", ["2", "3", "4", "5", "6"]))
+
+    def test_unfinished_sentence_is_translated_while_speaking(self):
+        class LiveDisplay(RecordingDisplay):
+            def update_translation(self, text):
+                self.calls.append(("live translation", text))
+                shown.set()
+
+        shown, inner, translator = threading.Event(), LiveDisplay(), FakeTranslator()
+        translator.go.set()
+        display = TranslatingDisplay(inner, translator)
+        display.update("。", lang="ja")   # punctuation only: nothing to translate yet
+        time.sleep(LIVE_INTERVAL * 1.5)
+        self.assertEqual(translator.requests, [])
+        display.update("こんにちは。", lang="ja")
+        self.assertTrue(shown.wait(5))
+        time.sleep(LIVE_INTERVAL * 1.5)
+        self.assertEqual(len(translator.requests), 1)   # unchanged text is not translated again
+        display.finalize("こんにちは！", lang="ja")
+        display.close()
+        self.assertIn(("live translation", "译:こんにちは"), inner.calls)
+        self.assertEqual(inner.calls[-2], ("final", "こんにちは！", "译:こんにちは！"))
+
     def test_close_keeps_sentences_that_were_not_translated_in_time(self):
         inner = RecordingDisplay()
         display = TranslatingDisplay(inner, FakeTranslator())   # never answers
@@ -110,10 +144,12 @@ class BilingualWindowTests(unittest.TestCase):
         before = self.state()
         for n in (1, 40, 400):
             w.handle("live", "あ" * n)
+            w.handle("live_translation", "啊" * n)
             self.assertEqual(self.state(), before)
-        self.assertEqual(w.strip.cget("anchor"), "e")   # too long: the newest words stay visible
+            self.assertEqual([label.cget("text") for label in w.live], ["あ" * n, "啊" * n])
+        self.assertEqual([label.cget("anchor") for label in w.live], ["sw", "sw"])   # too long: the end is shown
         w.handle("final", "")
-        self.assertEqual((w.content(), w.strip.cget("text")), (before[0], ""))
+        self.assertEqual((w.content(), [label.cget("text") for label in w.live]), (before[0], ["", ""]))
 
     def test_rows_are_aligned_and_do_not_overlap(self):
         w = self.window
@@ -128,6 +164,9 @@ class BilingualWindowTests(unittest.TestCase):
             for original, translation in boxes[:2]:
                 self.assertEqual(original[1] - w.drops[0], translation[1] - w.drops[1])
                 self.assertLess(original[2], translation[0])   # columns stay apart
+            width, lefts = w._columns()   # the live area follows the same columns
+            self.assertEqual([(label.winfo_x(), label.winfo_width()) for label in w.live],
+                             [(left, width) for left in lefts])
             for row, following in zip(boxes, boxes[1:]):
                 self.assertLessEqual(max(box[3] for box in row), following[0][1])
 

@@ -1,9 +1,11 @@
 """Sentence translation for --translate: Hy-MT3-7B in a local llama.cpp server (Vulkan, any GPU).
 
 Recognition is never blocked: finished sentences are translated on a worker thread, in order,
-and shown together with their translation in one step.
+and shown together with their translation in one step. While someone is speaking, the unfinished
+sentence is translated again and again (~0.1-0.2 s each) if the display can show it.
 """
 import atexit
+import collections
 import json
 import os
 import queue
@@ -22,7 +24,14 @@ MODEL = MODELS / "Hy-MT3-7B" / "Hy-MT3-7B-Q4_K_M.gguf"
 SERVER_DIR = MODELS / ("llama.cpp-win" if os.name == "nt" else "llama.cpp-linux")
 SERVER = SERVER_DIR / ("llama-server.exe" if os.name == "nt" else "llama-server")
 TARGETS = {"zh": "中文", "en": "英语", "ja": "日语"}
-PROMPT = "将以下文本翻译为{target}，注意只需要输出翻译后的结果，不要额外解释：\n\n{text}"   # from the model card
+# Prompts from the model card, without and with context.
+PROMPT = "将以下文本翻译为{target}，注意只需要输出翻译后的结果，不要额外解释：\n\n{text}"
+CONTEXT_PROMPT = ("【背景信息】\n{context}\n\n请结合背景信息将以下文本翻译为{target}，"
+                  "注意只需要输出翻译后的结果，不要额外解释。\n\n【待翻译文本】\n{text}")
+# Previous sentences given as context (who is meant, tone, names). On Japanese dialogue (BSD test set,
+# 482 sentences) chrF was 46.6 / 46.9 / 47.1 / 47.2 / 47.2 with 0 / 1 / 3 / 5 / 8, at about equal speed.
+CONTEXT = 5
+LIVE_INTERVAL = 0.4   # seconds between two translations of the sentence being spoken
 _KANA_HANGUL = re.compile(r"[぀-ヿ가-힣]")
 
 
@@ -90,7 +99,9 @@ class Translator:
         while time.monotonic() < deadline and self.process.poll() is None:
             try:
                 with self.http.open(self.url + "/health", timeout=2):
-                    self.translate("Hello.")   # compiles the GPU shaders before the first real sentence
+                    # The first requests of each length are slow (GPU shaders); get them over with now.
+                    for text in ("Hello.", "Nice to meet you, how are you today?", "It is a long story. " * 6):
+                        self.translate(text)
                     return
             except OSError:
                 time.sleep(0.2)
@@ -99,8 +110,10 @@ class Translator:
         tail = self.log.read().decode("utf-8", "replace").splitlines()[-8:]
         sys.exit("翻译模型启动失败：\n" + "\n".join(tail))
 
-    def translate(self, text):
-        body = {"messages": [{"role": "user", "content": PROMPT.format(target=TARGETS[self.target], text=text)}],
+    def translate(self, text, context=()):
+        prompt = (CONTEXT_PROMPT if context else PROMPT).format(
+            target=TARGETS[self.target], text=text, context="\n".join(context))
+        body = {"messages": [{"role": "user", "content": prompt}],
                 "temperature": 0, "repeat_penalty": 1.05, "max_tokens": 400}
         request = urllib.request.Request(self.url + "/v1/chat/completions", json.dumps(body).encode(),
                                          {"Content-Type": "application/json"})
@@ -122,7 +135,9 @@ class TranslatingDisplay:
         self.display, self.translator = display, translator
         self.lock = threading.Lock()   # the recognition loop and the worker both draw
         self.jobs = queue.Queue()
-        self.live = ""   # sentence being spoken now; redrawn after a commit
+        self.context = collections.deque(maxlen=CONTEXT)
+        self.show_live = getattr(display, "update_translation", None)   # the overlay has room for it
+        self.live, self.live_lang = "", None   # sentence being spoken now; redrawn after a commit
         self.closed = False
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
@@ -130,9 +145,9 @@ class TranslatingDisplay:
     def ready(self):
         self.display.ready()
 
-    def update(self, text):
+    def update(self, text, lang=None):
         with self.lock:
-            self.live = text
+            self.live, self.live_lang = text, lang
             self.display.update(text)
 
     def finalize(self, text, when=None, gap=0.0, lang=None, record=None):
@@ -145,15 +160,40 @@ class TranslatingDisplay:
         if text:
             self.jobs.put((text, when, gap, lang, record))
 
+    def _translate(self, text, lang):
+        """None if there is nothing to translate or it failed (the original is kept either way)."""
+        if self.closed or not needs_translation(text, lang, self.translator.target):
+            return None
+        try:
+            return self.translator.translate(text, self.context) or None
+        except (OSError, ValueError, KeyError):
+            return None
+
+    def _translate_live(self, done):
+        """Translate the unfinished sentence if it changed since `done`; returns what was translated."""
+        with self.lock:
+            text, lang = self.live, self.live_lang
+        if text == done or not re.search(r"\w", text):
+            return done
+        translation = self._translate(text, lang)
+        with self.lock:
+            if self.live:   # still speaking; a finished sentence gets its final translation instead
+                self.show_live((translation or "").rstrip("。.").rstrip())
+        return text
+
     def _work(self):
-        while (job := self.jobs.get()) is not None:
+        done = None
+        while True:
+            try:   # finished sentences first, the live one in between
+                job = self.jobs.get(timeout=LIVE_INTERVAL if self.show_live else None)
+            except queue.Empty:
+                done = self._translate_live(done)
+                continue
+            if job is None:
+                return
             text, when, gap, lang, record = job
-            translation = None
-            if not self.closed and needs_translation(text, lang, self.translator.target):
-                try:
-                    translation = self.translator.translate(text) or None
-                except (OSError, ValueError, KeyError):
-                    pass   # keep the original; a failed translation must not lose the sentence
+            translation = self._translate(text, lang)
+            self.context.append(text)
             with self.lock:
                 if record:
                     record(text, when, translation)
