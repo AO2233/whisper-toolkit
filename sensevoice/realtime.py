@@ -128,7 +128,9 @@ def main():
     ap.add_argument("--list-devices", action="store_true")
     ap.add_argument("--lang", default="auto", choices=["auto", "zh", "en", "ja", "ko", "yue"])
     ap.add_argument("--cpu", action="store_true", help="run on CPU (INT8 model, no Fun-ASR-Nano)")
-    ap.add_argument("--fast", action="store_true", help="finalize with SenseVoice only (no Fun-ASR-Nano)")
+    ap.add_argument("--nano", action="store_true",
+                    help="re-decode finished sentences with Fun-ASR-Nano (slower, ~6 GB more VRAM)")
+    ap.add_argument("--fast", action="store_true", help=argparse.SUPPRESS)   # the default now; still accepted
     ap.add_argument("--silence", type=float, default=0.5, help="pause (s) that ends a sentence")
     ap.add_argument("--outdir", default=str(ROOT / "transcripts"))
     ap.add_argument("--overlay", action="store_true", help="also show captions in a floating window")
@@ -141,6 +143,9 @@ def main():
     if args.list_devices:
         list_devices()
         return
+
+    if args.nano and not args.cpu and not NANO_DIR.exists():
+        sys.exit("缺少 Nano 模型，运行 python scripts/download_models.py --only nano")
 
     stop = threading.Event()
     if args.overlay:
@@ -212,8 +217,8 @@ def run(args, display, stop):
         translator = Translator(args.translate, cpu=args.cpu)   # loads while the recognizer does
 
     recognizer, _ = load_sensevoice(sherpa_onnx, provider, args.lang, int8=args.cpu)
-    # live text: SenseVoice (~25 ms); finalized sentence: Fun-ASR-Nano (~0.5-2 s, more accurate)
-    nano = None if args.fast or args.cpu or not NANO_DIR.exists() else load_nano(sherpa_onnx, provider)
+    # SenseVoice (~25 ms) for live and finished text; --nano re-decodes finished sentences (~0.5-2 s)
+    nano = load_nano(sherpa_onnx, provider) if args.nano and not args.cpu else None
 
     if translator:
         translator.wait_ready()
